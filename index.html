@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTML ⇄ Base64</title>
+<style>
+:root{
+  --bg:#eef1f4; --panel:#ffffff; --ink:#1b2430; --muted:#5d6b7c;
+  --line:#c9d2dc; --accent:#1f5fbf; --accent-ink:#ffffff; --ok:#1d7a4d; --err:#b3261e;
+  --code-bg:#f7f9fb;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:16px/1.5 "Segoe UI",system-ui,-apple-system,Helvetica,Arial,sans-serif;padding:24px 16px 48px}
+main{max-width:980px;margin:0 auto}
+h1{font-size:1.5rem;margin:0 0 4px}
+p.sub{margin:0 0 20px;color:var(--muted)}
+.tabs{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:16px;background:var(--panel)}
+.tabs button{border:0;background:transparent;color:var(--ink);padding:10px 18px;font:inherit;cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.tabs button:focus-visible,.actions button:focus-visible,textarea:focus-visible,label.chk:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:720px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;min-width:0}
+.panel header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px}
+.panel h2{font-size:1rem;margin:0}
+.meta{font-size:.8rem;color:var(--muted)}
+textarea{width:100%;min-height:300px;resize:vertical;border:1px solid var(--line);border-radius:8px;
+  background:var(--code-bg);color:var(--ink);padding:10px;
+  font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.actions button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+.actions button:hover{border-color:var(--accent)}
+.actions button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+label.chk{display:inline-flex;gap:6px;align-items:center;font-size:.9rem;color:var(--muted);cursor:pointer}
+#status{min-height:1.4em;margin-top:12px;font-size:.9rem}
+#status.ok{color:var(--ok)} #status.err{color:var(--err)}
+details{margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+summary{padding:10px 14px;cursor:pointer;font-weight:600}
+iframe{width:100%;height:260px;border:0;border-top:1px solid var(--line);background:#fff;border-radius:0 0 10px 10px}
+</style>
+</head>
+<body>
+<main>
+  <h1>HTML ⇄ Base64</h1>
+  <p class="sub">Encode HTML to Base64 or decode Base64 back to HTML. Runs entirely in your browser, with full UTF-8 support.</p>
+
+  <div class="tabs" role="tablist" aria-label="Direction">
+    <button role="tab" id="tab-enc" aria-selected="true">HTML → Base64</button>
+    <button role="tab" id="tab-dec" aria-selected="false">Base64 → HTML</button>
+  </div>
+
+  <div class="grid">
+    <section class="panel">
+      <header><h2 id="inTitle">HTML input</h2><span class="meta" id="inMeta">0 chars</span></header>
+      <textarea id="input" spellcheck="false" aria-labelledby="inTitle" placeholder="Paste HTML here"></textarea>
+      <div class="actions">
+        <button class="primary" id="run">Encode</button>
+        <button id="swap">Swap</button>
+        <button id="clear">Clear</button>
+        <label class="chk" id="urlWrap"><input type="checkbox" id="urlsafe"> URL-safe</label>
+        <label class="chk" id="wrapWrap"><input type="checkbox" id="wrap76"> Wrap at 76</label>
+        <label class="chk"><input type="checkbox" id="live" checked> Live</label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <header><h2 id="outTitle">Base64 output</h2><span class="meta" id="outMeta">0 chars</span></header>
+      <textarea id="output" spellcheck="false" readonly aria-labelledby="outTitle"></textarea>
+      <div class="actions">
+        <button id="copy">Copy</button>
+        <button id="download">Download</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="status" role="status" aria-live="polite"></div>
+
+  <details id="previewBox" hidden>
+    <summary>Preview decoded HTML</summary>
+    <iframe id="preview" sandbox title="Decoded HTML preview"></iframe>
+  </details>
+</main>
+
+<script>
+(function(){
+  var mode = "enc";
+  var $ = function(id){return document.getElementById(id)};
+  var input=$("input"), output=$("output"), statusEl=$("status");
+
+  function utf8ToB64(str){
+    var bytes = new TextEncoder().encode(str), bin = "", chunk = 0x8000;
+    for (var i=0;i<bytes.length;i+=chunk) bin += String.fromCharCode.apply(null, bytes.subarray(i,i+chunk));
+    return btoa(bin);
+  }
+  var decodeNote = "";
+  function b64ToUtf8(b64){
+    decodeNote = "";
+    var raw = b64.replace(/^data:[^,]*;base64,/i,"");
+    if (/^\s*</.test(raw)) throw new Error("This looks like HTML, not Base64. Use the HTML \u2192 Base64 tab to encode it.");
+    // Join pieces split into quoted chunks, e.g. 'abc' + 'def' or "abc","def"
+    var s = raw.replace(/["'\u2018\u2019\u201C\u201D]\s*[+,.&;]*\s*["'\u2018\u2019\u201C\u201D]/g,"");
+    s = s.replace(/-/g,"+").replace(/_/g,"/");
+    var before = s.replace(/\s+/g,"").length;
+    s = s.replace(/[^A-Za-z0-9+\/]/g,"");          // ignore everything outside the Base64 alphabet, like most online decoders
+    var dropped = before - s.length;
+    if (dropped > 0 && dropped / Math.max(before,1) > 0.05)
+      throw new Error("Not valid Base64: " + dropped.toLocaleString() + " of " + before.toLocaleString() + " characters are outside the Base64 alphabet.");
+    if (dropped > 0) decodeNote = " Ignored " + dropped.toLocaleString() + " non-Base64 character" + (dropped===1?"":"s") + " (quotes, commas or similar).";
+    if (s.length % 4 === 1) throw new Error("Not valid Base64: the length is incomplete. Part of the text may be missing.");
+    while (s.length % 4) s += "=";
+    var bin;
+    try { bin = atob(s); } catch(e){ throw new Error("Input isn't valid Base64."); }
+    var bytes = new Uint8Array(bin.length);
+    for (var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+    try { return new TextDecoder("utf-8",{fatal:true}).decode(bytes); }
+    catch(e){
+      decodeNote += " Some bytes weren't valid UTF-8 and were replaced.";
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+  }
+
+  function setStatus(msg, cls){ statusEl.textContent = msg||""; statusEl.className = cls||""; }
+  function count(el, n){ el.textContent = n.toLocaleString() + " chars"; }
+
+  function run(){
+    var v = input.value;
+    count($("inMeta"), v.length);
+    $("previewBox").hidden = true;
+    if (!v){ output.value=""; count($("outMeta"),0); setStatus(""); return; }
+    try{
+      var out;
+      if (mode==="enc"){
+        out = utf8ToB64(v);
+        if ($("urlsafe").checked) out = out.replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+        if ($("wrap76").checked) out = out.replace(/(.{76})/g,"$1\n").replace(/\n$/,"");
+        setStatus("Encoded " + v.length.toLocaleString() + " characters.","ok");
+      } else {
+        out = b64ToUtf8(v);
+        $("preview").srcdoc = out;
+        $("previewBox").hidden = false;
+        setStatus("Decoded successfully." + decodeNote,"ok");
+      }
+      output.value = out; count($("outMeta"), out.length);
+    }catch(e){
+      output.value=""; count($("outMeta"),0); setStatus(e.message,"err");
+    }
+  }
+
+  function setMode(m){
+    mode = m;
+    var enc = m==="enc";
+    $("tab-enc").setAttribute("aria-selected", enc);
+    $("tab-dec").setAttribute("aria-selected", !enc);
+    $("inTitle").textContent = enc ? "HTML input" : "Base64 input";
+    $("outTitle").textContent = enc ? "Base64 output" : "HTML output";
+    input.placeholder = enc ? "Paste HTML here" : "Paste Base64 here (a data: URL also works)";
+    $("run").textContent = enc ? "Encode" : "Decode";
+    $("urlWrap").style.display = $("wrapWrap").style.display = enc ? "" : "none";
+    run();
+  }
+
+  function switchTab(m){
+    if (m === mode) return;
+    input.value = ""; output.value = "";
+    setMode(m);
+  }
+  $("tab-enc").onclick = function(){ switchTab("enc"); };
+  $("tab-dec").onclick = function(){ switchTab("dec"); };
+  $("run").onclick = run;
+  $("clear").onclick = function(){ input.value=""; run(); input.focus(); };
+  $("swap").onclick = function(){
+    var o = output.value;
+    var next = mode==="enc" ? "dec" : "enc";
+    input.value = o; setMode(next);
+  };
+  input.addEventListener("input", function(){ if ($("live").checked) run(); else count($("inMeta"), input.value.length); });
+  $("urlsafe").onchange = $("wrap76").onchange = run;
+
+  $("copy").onclick = function(){
+    if (!output.value) return;
+    var done = function(){ setStatus("Copied to clipboard.","ok"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(output.value).then(done, function(){ output.select(); document.execCommand("copy"); done(); });
+    else { output.select(); document.execCommand("copy"); done(); }
+  };
+  $("download").onclick = function(){
+    if (!output.value) return;
+    var enc = mode==="enc";
+    var blob = new Blob([output.value], {type: enc ? "text/plain" : "text/html"});
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = enc ? "encoded.txt" : "decoded.html";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1000);
+  };
+
+  setMode("enc");
+})();
+</script>
+</body>
+</html>
